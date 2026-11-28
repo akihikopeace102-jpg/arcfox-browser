@@ -66,7 +66,7 @@ Then generate UniFFI Kotlin bindings and call `should_block_url(...)` from the n
 
 ## Known prototype caveats
 
-- **GeckoView API drift**: delegate signatures can vary by GeckoView version. If build fails, adjust `NavigationDelegate`/`GeckoResult`/`AllowOrDeny` usage against the pinned version in `gradle/libs.versions.toml`.
+- **GeckoView API drift**: delegate signatures can vary by GeckoView version. If build fails, adjust `NavigationDelegate`/`GeckoResult`/`AllowOrDeny` usage against the pinned version in `gradle/libs.versions.toml`. The current pin is GeckoView 128 ESR for AGP 8.7 / compileSdk 35 compatibility.
 - **Session restore**: parked tabs save/restore Gecko session state best-effort; full persistent session storage is still TODO.
 - **uBlock in GeckoView**: extension behavior depends on GeckoView extension support for the bundled build. The native `AdBlocker` provides a fallback layer.
 - **Not a signed release browser**: debug builds only. For release, configure signing, update channel, branding, and privacy review.

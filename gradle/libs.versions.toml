@@ -7,7 +7,7 @@ lifecycle = "2.8.7"
 composeBom = "2024.10.01"
 # Pinned to a version compatible with AGP 8.7.x / compileSdk 35.
 # Bump deliberately alongside AGP+compileSdk.
-geckoview = "128.0.20240624183754"
+geckoview = "128.0.20240725162350"
 coroutines = "1.9.0"
 
 [libraries]
