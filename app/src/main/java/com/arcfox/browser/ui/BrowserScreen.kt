@@ -1,5 +1,12 @@
 package com.arcfox.browser.ui
 
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,14 +62,45 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.arcfox.browser.engine.AdBlocker
 import com.arcfox.browser.engine.BrowserTab
-import org.mozilla.geckoview.GeckoView
+import java.io.ByteArrayInputStream
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserScreen(vm: BrowserViewModel = viewModel()) {
     val activeTab = vm.activeTab
     var showTabs by remember { mutableStateOf(false) }
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    var lastTabId by remember { mutableStateOf<String?>(null) }
+
+    // Switch tabs: save old WebView state, restore/load new tab.
+    LaunchedEffect(activeTab?.id, webView) {
+        val wv = webView ?: return@LaunchedEffect
+        val newId = activeTab?.id ?: return@LaunchedEffect
+        if (lastTabId == newId) return@LaunchedEffect
+
+        // Save state for previous tab.
+        val prevId = lastTabId
+        if (prevId != null) {
+            val prevTab = vm.tabs.firstOrNull { it.id == prevId }
+            if (prevTab != null) {
+                val bundle = Bundle()
+                wv.saveState(bundle)
+                prevTab.webState = bundle
+            }
+        }
+
+        // Restore or load new tab.
+        val tab = activeTab
+        val state = tab.webState
+        if (state != null) {
+            wv.restoreState(state)
+        } else {
+            wv.loadUrl(tab.url)
+        }
+        lastTabId = newId
+    }
 
     Column(
         modifier = Modifier
@@ -74,13 +113,23 @@ fun BrowserScreen(vm: BrowserViewModel = viewModel()) {
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            if (activeTab != null) {
-                BrowserWebView(tab = activeTab, modifier = Modifier.fillMaxSize())
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No tab", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            BrowserWebView(
+                activeTab = activeTab,
+                onWebViewReady = { webView = it },
+                onUrlChange = { url ->
+                    activeTab?.url = url
+                    activeTab?.canGoBack = webView?.canGoBack() == true
+                    activeTab?.canGoForward = webView?.canGoForward() == true
+                },
+                onTitleChange = { title -> if (!title.isNullOrBlank()) activeTab?.title = title },
+                onProgress = { p ->
+                    activeTab?.progress = p
+                    activeTab?.isLoading = p in 0..99
+                },
+                onLoadingChange = { loading -> activeTab?.isLoading = loading },
+                onBlocked = { activeTab?.let { it.blockedCount++ } },
+                modifier = Modifier.fillMaxSize(),
+            )
 
             if (activeTab?.isLoading == true) {
                 LinearProgressIndicator(
@@ -98,11 +147,15 @@ fun BrowserScreen(vm: BrowserViewModel = viewModel()) {
             tab = activeTab,
             tabCount = vm.tabs.size,
             blockedCount = activeTab?.blockedCount ?: 0,
-            onBack = vm::back,
-            onForward = vm::forward,
-            onReload = vm::reload,
-            onStop = vm::stop,
-            onLoad = vm::load,
+            onBack = { webView?.takeIf { it.canGoBack() }?.goBack() },
+            onForward = { webView?.takeIf { it.canGoForward() }?.goForward() },
+            onReload = { webView?.reload() },
+            onStop = { webView?.stopLoading() },
+            onLoad = { input ->
+                val url = vm.normalizeUrl(input)
+                activeTab?.url = url
+                webView?.loadUrl(url)
+            },
             onTabsClick = { showTabs = true },
         )
     }
@@ -112,7 +165,7 @@ fun BrowserScreen(vm: BrowserViewModel = viewModel()) {
             tabs = vm.tabs,
             activeTabId = activeTab?.id,
             onSelect = { vm.selectTab(it); showTabs = false },
-            onClose = vm::closeTab,
+            onClose = { vm.closeTab(it) },
             onNewTab = { vm.openTab(); showTabs = false },
             onDismiss = { showTabs = false },
         )
@@ -120,24 +173,79 @@ fun BrowserScreen(vm: BrowserViewModel = viewModel()) {
 }
 
 @Composable
-private fun BrowserWebView(tab: BrowserTab, modifier: Modifier = Modifier) {
-    val session = tab.session
-    if (session == null) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Text("Restoring tab…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
-    }
-    // Rebind the GeckoSession when the active tab changes. GeckoView is expensive,
-    // so we keep one view instance and swap sessions.
+private fun BrowserWebView(
+    activeTab: BrowserTab?,
+    onWebViewReady: (WebView) -> Unit,
+    onUrlChange: (String) -> Unit,
+    onTitleChange: (String?) -> Unit,
+    onProgress: (Int) -> Unit,
+    onLoadingChange: (Boolean) -> Unit,
+    onBlocked: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val currentTab by rememberUpdatedState(activeTab)
+    val currentOnUrlChange by rememberUpdatedState(onUrlChange)
+    val currentOnTitleChange by rememberUpdatedState(onTitleChange)
+    val currentOnProgress by rememberUpdatedState(onProgress)
+    val currentOnLoadingChange by rememberUpdatedState(onLoadingChange)
+    val currentOnBlocked by rememberUpdatedState(onBlocked)
+
     AndroidView(
-        factory = { context -> GeckoView(context) },
-        modifier = modifier,
-        update = { view ->
-            if (view.session != session) {
-                view.setSession(session)
+        factory = { context ->
+            WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.loadsImagesAutomatically = true
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = true
+                settings.setSupportZoom(true)
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
+
+                webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? {
+                        val url = request.url?.toString().orEmpty()
+                        return if (AdBlocker.shouldBlock(url)) {
+                            view.post { currentOnBlocked() }
+                            WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        } else {
+                            null
+                        }
+                    }
+
+                    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                        if (!url.isNullOrBlank()) currentOnUrlChange(url)
+                        currentOnLoadingChange(true)
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        if (!url.isNullOrBlank()) currentOnUrlChange(url)
+                        currentOnLoadingChange(false)
+                        currentOnProgress(100)
+                    }
+
+                    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                        if (!url.isNullOrBlank()) currentOnUrlChange(url)
+                    }
+                }
+
+                webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView, newProgress: Int) {
+                        currentOnProgress(newProgress)
+                    }
+
+                    override fun onReceivedTitle(view: WebView, title: String?) {
+                        currentOnTitleChange(title)
+                    }
+                }
+
+                onWebViewReady(this)
             }
         },
+        modifier = modifier,
     )
 }
 
@@ -155,8 +263,6 @@ private fun BottomBar(
 ) {
     var editingUrl by remember(tab?.id) { mutableStateOf(tab?.url.orEmpty()) }
     LaunchedEffect(tab?.url) {
-        // Keep the field in sync with navigation unless the user is in the middle of typing
-        // the same value; simple Phase 0 behavior.
         if (editingUrl != tab?.url) editingUrl = tab?.url.orEmpty()
     }
 
@@ -210,7 +316,7 @@ private fun BottomBar(
 
                 if (blockedCount > 0) {
                     Text(
-                        text = "🛡$blockedCount",
+                        text = "\uD83D\uDEE1$blockedCount",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 2.dp),

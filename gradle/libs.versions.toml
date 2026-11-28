@@ -5,9 +5,7 @@ coreKtx = "1.15.0"
 activityCompose = "1.9.3"
 lifecycle = "2.8.7"
 composeBom = "2024.10.01"
-# Pinned to a version compatible with AGP 8.7.x / compileSdk 35.
-# Bump deliberately alongside AGP+compileSdk.
-geckoview = "128.0.20240725162350"
+# GeckoView removed in WebView-first rebuild for reliable APK builds.
 coroutines = "1.9.0"
 
 [libraries]
@@ -22,7 +20,7 @@ androidx-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 androidx-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-material-icons = { group = "androidx.compose.material", name = "material-icons-extended" }
-geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version.ref = "geckoview" }
+androidx-webkit = { group = "androidx.webkit", name = "webkit", version = "1.12.1" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 
 [plugins]

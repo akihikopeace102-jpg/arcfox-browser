@@ -72,8 +72,8 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons)
 
-    // GeckoView: Firefox engine as an AAR. Pin deliberately; upgrades can change behavior.
-    implementation(libs.geckoview)
+    // WebView-based engine for reliable APK builds.
+    implementation(libs.androidx.webkit)
 
     debugImplementation(libs.androidx.ui.tooling)
 }
