@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.ArcFox" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

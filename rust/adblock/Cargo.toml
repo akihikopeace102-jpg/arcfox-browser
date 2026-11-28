@@ -1,0 +1,25 @@
+[package]
+name = "arcfox-adblock"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+name = "arcfox_adblock"
+
+[dependencies]
+# UniFFI generates Kotlin bindings so the Android app can call into Rust.
+uniffi = { version = "0.28", features = ["cli"] }
+
+# Fast filter engine option (Brave's adblock engine). Add when wiring Phase 3:
+# adblock = "0.9"
+
+[build-dependencies]
+uniffi = { version = "0.28", features = ["build"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+strip = true
+panic = "abort"
